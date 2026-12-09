@@ -7,6 +7,8 @@ import { registrarAuditoria } from '@/lib/audit'
 import { gerarCompetenciasParaMembro } from '@/lib/mensalidades/gerar-competencias-membro'
 import { recalcularSituacaoMembro } from '@/lib/mensalidades/recalcular-situacao'
 import { podeExcluirMensalidade } from '@/lib/domain/mensalidades'
+import { anosGeraveis } from '@/lib/domain/competencias'
+import { competenciaAtual } from '@/lib/datas'
 
 type ActionState = { error: string } | { success: string } | undefined
 
@@ -16,13 +18,19 @@ function mensagemAutorizacao(err: unknown): string {
 
 export async function gerarMensalidades(
   _prevState: ActionState,
-  _formData: FormData
+  formData: FormData
 ): Promise<ActionState> {
   let usuario
   try {
     usuario = await requireTesoureiro()
   } catch (err) {
     return { error: mensagemAutorizacao(err) }
+  }
+
+  const anosPermitidos = anosGeraveis(competenciaAtual())
+  const ano = Number(formData.get('ano') ?? anosPermitidos[0])
+  if (!anosPermitidos.includes(ano)) {
+    return { error: `Só é possível gerar mensalidades de ${anosPermitidos.join(' ou ')}.` }
   }
 
   const supabaseAdmin = createSupabaseServiceRoleClient()
@@ -66,7 +74,7 @@ export async function gerarMensalidades(
     }
 
     try {
-      totalGeradas += await gerarCompetenciasParaMembro(supabaseAdmin, membro)
+      totalGeradas += await gerarCompetenciasParaMembro(supabaseAdmin, membro, 'MES_DO_CADASTRO', ano)
     } catch (geracaoError) {
       return {
         error: `Falha ao gerar competências para o membro ${membro.id}: ${
@@ -96,7 +104,8 @@ export async function gerarMensalidades(
       usuarioId: usuario.id,
       modulo: 'mensalidades',
       acao: 'GERACAO_COMPETENCIAS',
-      descricao: `Geração de ${totalGeradas} competência(s) pendente(s)${
+      dadosNovos: { ano, totalGeradas },
+      descricao: `Geração de ${totalGeradas} competência(s) pendente(s) de ${ano}${
         membrosSemConfig > 0 ? ` (${membrosSemConfig} membro(s) sem configuração de mensalidade cadastrada, ignorados)` : ''
       }`,
     })
@@ -108,11 +117,11 @@ export async function gerarMensalidades(
 
   if (membrosSemConfig > 0) {
     return {
-      success: `${totalGeradas} competência(s) gerada(s). ${membrosSemConfig} membro(s) ignorado(s) por falta de configuração de mensalidade (cadastre em Configurações → Mensalidades/Remidos).`,
+      success: `${totalGeradas} competência(s) de ${ano} gerada(s). ${membrosSemConfig} membro(s) ignorado(s) por falta de configuração de mensalidade (cadastre em Configurações → Mensalidades/Remidos).`,
     }
   }
 
-  return { success: `${totalGeradas} competência(s) gerada(s) com sucesso.` }
+  return { success: `${totalGeradas} competência(s) de ${ano} gerada(s) com sucesso.` }
 }
 
 function competenciaLabel(m: { ano: number; mes: number }): string {

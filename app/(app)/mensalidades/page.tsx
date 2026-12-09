@@ -4,6 +4,7 @@ import { AcessoNegado } from '@/components/AcessoNegado'
 import { GerarMensalidadesButton } from './GerarMensalidadesButton'
 import { competenciaAtual } from '@/lib/datas'
 import { buscarTodos } from '@/lib/supabase/buscar-todos'
+import { anosGeraveis } from '@/lib/domain/competencias'
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
 
@@ -85,7 +86,7 @@ export default async function MensalidadesPage({
               Registrar pagamento
             </Link>
           )}
-          {podeGerenciar && <GerarMensalidadesButton />}
+          {podeGerenciar && <GerarMensalidadesButton anos={anosGeraveis(competenciaAtual())} />}
         </div>
       </div>
 

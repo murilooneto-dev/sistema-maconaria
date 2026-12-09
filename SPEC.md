@@ -297,6 +297,10 @@ Cada competência deve ser uma entidade própria.
 
 Não criar campos fixos `janeiro_pago`, `fevereiro_pago` etc. na tabela de membros.
 
+## Geração do ano seguinte
+
+O botão "Gerar mensalidades" permite escolher o ano corrente ou o seguinte. Gerar o ano seguinte permite que o membro pague competências futuras adiantado, selecionando-as no registro de pagamento como qualquer outra competência. A geração segue as mesmas regras do ano corrente (mês do cadastro em diante; membros IRREGULAR não recebem competência nova) (decisão do usuário, 2026-12-09).
+
 ## Status
 
 - PENDENTE
@@ -351,6 +355,8 @@ Janeiro: R$ 100
 Abril: nova configuração R$ 120
 
 Janeiro continua R$ 100.
+
+Ao cadastrar uma nova configuração, as competências PENDENTES (sem nenhum valor pago) do mês atual em diante, do tipo correspondente (normal ou remido), passam ao novo valor, inclusive as do ano seguinte já geradas. Competências vencidas, parciais ou quitadas mantêm o valor original (decisão do usuário, 2026-12-09).
 
 ## Mudança de normal para remido (ou o contrário)
 
@@ -484,6 +490,10 @@ Se o membro paga atrasados em agosto:
 06/2026 → valor GL
 
 Esses valores passam a compor o conjunto de valores de Grande Loja a serem considerados no ciclo de envio.
+
+## Competência paga adiantada
+
+Se o membro paga uma competência futura (ex.: 03/2027 pago em 12/2026), o valor Grande Loja dela fica registrado, mas só entra no conjunto a enviar quando o mês da competência chegar. Até lá aparece à parte, como "pago adiantado", e não pode ser repassado nem marcado como já repassado (decisão do usuário, 2026-12-09).
 
 ---
 

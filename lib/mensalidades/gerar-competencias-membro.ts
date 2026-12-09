@@ -17,7 +17,10 @@ type MembroParaGeracao = {
 export type InicioGeracao = 'MES_DO_CADASTRO' | 'ANO_COMPLETO'
 
 /**
- * Gera as competências pendentes de UM membro no ano corrente.
+ * Gera as competências pendentes de UM membro em `ano` (padrão: o ano
+ * corrente). A geração em lote também aceita o ano seguinte, para permitir
+ * pagamento adiantado (decisão do usuário, 2026-12-09); quem chama valida o
+ * ano com `anosGeraveis`.
  *
  * Regra padrão (decisão do usuário, 2026-10-09 — SPEC §10): só do mês do
  * cadastro em diante. Quem entra em outubro não é cobrado de janeiro a
@@ -30,22 +33,21 @@ export type InicioGeracao = 'MES_DO_CADASTRO' | 'ANO_COMPLETO'
  * inteiro mesmo tendo sido lançados no sistema no meio dele.
  *
  * Usa a configuração de mensalidade vigente hoje, gravada como snapshot em
- * cada competência gerada; se a configuração mudar depois, as competências
- * já geradas NÃO são recalculadas (regra de ouro de imutabilidade
- * histórica). Não gera nada se não houver configuração cadastrada para o
+ * cada competência gerada. Se a configuração mudar depois, só as
+ * competências PENDENTES sem pagamento do mês atual em diante passam ao
+ * novo valor (`aplicarConfigNasPendentes`); vencidas e pagas mantêm o valor
+ * histórico. Não gera nada se não houver configuração cadastrada para o
  * tipo do membro (normal/remido).
  */
 export async function gerarCompetenciasParaMembro(
   supabaseAdmin: SupabaseClient,
   membro: MembroParaGeracao,
-  inicio: InicioGeracao = 'MES_DO_CADASTRO'
+  inicio: InicioGeracao = 'MES_DO_CADASTRO',
+  ano: number = competenciaAtual().ano
 ): Promise<number> {
-  const anoCorrente = competenciaAtual().ano
   const primeira: Competencia =
-    inicio === 'ANO_COMPLETO'
-      ? { ano: anoCorrente, mes: 1 }
-      : primeiraCompetenciaDoAno(membro.data_cadastro, anoCorrente)
-  const fimDoAno: Competencia = { ano: anoCorrente, mes: 12 }
+    inicio === 'ANO_COMPLETO' ? { ano, mes: 1 } : primeiraCompetenciaDoAno(membro.data_cadastro, ano)
+  const fimDoAno: Competencia = { ano, mes: 12 }
 
   const { data: config } = await supabaseAdmin
     .from('config_mensalidade')

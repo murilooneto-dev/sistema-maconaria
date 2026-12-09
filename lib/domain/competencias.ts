@@ -66,3 +66,18 @@ export function competenciasFaltantes(
 
   return faltantes
 }
+
+/**
+ * Anos em que o operador pode gerar mensalidades: o ano corrente e o
+ * seguinte (decisão do usuário, 2026-12-09 — permite cobrar/receber o ano
+ * seguinte adiantado). Anos anteriores não entram: a geração de competências
+ * passadas segue as regras de cadastro e importação.
+ */
+export function anosGeraveis(atual: Competencia): number[] {
+  return [atual.ano, atual.ano + 1]
+}
+
+/** Competência posterior ao mês corrente (ainda não chegou). */
+export function competenciaFutura(competencia: Competencia, atual: Competencia): boolean {
+  return paraIndice(competencia) > paraIndice(atual)
+}
