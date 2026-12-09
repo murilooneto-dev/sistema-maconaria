@@ -873,7 +873,7 @@ SPEC §22 pede para "bloquear alterações normais daquele período" quando um m
 
 Diferente de um FK obrigatório, `repasse_id` começa `null` (item `PENDENTE`, ainda não incluído em nenhum envio).
 
-**Implementado na Fase 9** (`sincronizarItemGrandeLoja()`, `lib/grande-loja/sincronizar-item.ts`): a criação/cancelamento automático do item acompanha o status da mensalidade — QUITADA cria (ou reabre, se existia `CANCELADO` sem `repasse_id`) o item `PENDENTE`; deixar de estar QUITADA (pagamento revertido) cancela o item, mas **só enquanto ele ainda está `PENDENTE`**. Um item já `ENVIADO` (dinheiro fisicamente repassado) não é revertido automaticamente se o pagamento original for cancelado depois — limitação conhecida, requer conferência manual pela tela `/grande-loja`. Chamada de dentro de `registrarPagamento`/`cancelarPagamento` (Fase 6), de forma non-fatal (log de erro, não derruba o pagamento).
+**Implementado na Fase 9**, hoje na função SQL `sincronizar_item_grande_loja` (migration 35): a criação/cancelamento automático do item acompanha o status da mensalidade — QUITADA cria (ou reabre, se existia `CANCELADO` sem `repasse_id`) o item `PENDENTE`; deixar de estar QUITADA (pagamento revertido) cancela o item, mas **só enquanto ele ainda está `PENDENTE`**. Um item já `ENVIADO` (dinheiro fisicamente repassado) não é revertido automaticamente se o pagamento original for cancelado depois — limitação conhecida, requer conferência manual pela tela `/grande-loja`. Roda dentro da mesma transação do registro/cancelamento do pagamento: se falhar, o pagamento inteiro é desfeito. Competência com valor de Grande Loja zero não gera item.
 
 ### Triggers
 
@@ -994,6 +994,16 @@ Migrations SQL são versionadas numericamente sob `supabase/migrations/`:
 - `00000000000024_membros_em_iniciacao.sql` — `membros.matricula` deixa de ser `NOT NULL` e ganha a coluna `em_iniciacao` (flag informativa).
 - `00000000000025_anexos_e_observacao.sql` — adiciona `membros.observacao` (texto livre); cria a tabela genérica `anexos` (`entidade_tipo` em `MEMBRO`/`PAGAMENTO`/`MOVIMENTACAO` + `entidade_id`, exclusão lógica via `status`) e o bucket privado `anexos` (`public: false`, 10MB, MIME allowlist), usado por membros, pagamentos de mensalidade e lançamentos financeiros manuais. Sem policies de `select`/`insert`/`delete` em `storage.objects` nem na tabela `anexos` — todo acesso passa por Server Actions com `service_role` (mesmo padrão de `auditoria`), e download é sempre via signed URL de 5 minutos gerada sob demanda (`lib/anexos/signed-url.ts`), nunca um link público persistido.
 - `00000000000029_centros_de_custo.sql` — cria `centros_de_custo` e `centros_de_custo_categorias` (vínculo N:N com `categorias_movimentacao`), usadas pelo dashboard "Visão geral" da tela `/financeiro` e pelo cadastro em `/configuracoes/centros-de-custo`.
+- `00000000000035_operacoes_financeiras_atomicas.sql` — funções transacionais chamadas pelas Server Actions via `supabase.rpc`, executáveis só pela `service_role`:
+  - `registrar_pagamento_mensalidade` / `cancelar_pagamento_mensalidade`: pagamento, vínculos, competências, item de Grande Loja e entrada no financeiro gravados juntos (tudo ou nada); competências travadas com `FOR UPDATE` contra pagamentos simultâneos; validação de membro, status e saldo no banco; cancelamento recusa período fechado;
+  - `registrar_repasse_grande_loja` / `cancelar_repasse_grande_loja`: repasse, itens e saída no financeiro juntos; recusa item de competência paga adiantada;
+  - `sincronizar_item_grande_loja` (substitui `lib/grande-loja/sincronizar-item.ts`, que ignorava erros) e `competencia_futura`.
+
+  Substituíram a sequência de chamadas com compensação manual na aplicação, que podia deixar dados inconsistentes (ex.: pagamento cancelado com a entrada ainda somando no saldo) com apenas um log no servidor.
+
+### Testes do banco
+
+`supabase/tests/` aplica todas as migrations num Postgres em memória (PGlite, dependência só de desenvolvimento) com stubs mínimos de `auth`, `storage` e dos papéis do Supabase, e testa as funções SQL de verdade. Roda junto com `npm test`, sem acesso a nenhum banco real.
 
 `supabase/seed.sql` (não numerado, não é migration) contém dados de desenvolvimento: formas de pagamento padrão e a linha singleton de `loja_config`. Não é aplicado automaticamente em produção.
 
