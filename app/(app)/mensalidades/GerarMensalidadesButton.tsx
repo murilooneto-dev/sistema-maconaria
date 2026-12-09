@@ -3,11 +3,28 @@
 import { useActionState } from 'react'
 import { gerarMensalidades } from './actions'
 
-export function GerarMensalidadesButton() {
+/** `anos` vem do servidor (ano corrente e seguinte); o servidor revalida o ano escolhido. */
+export function GerarMensalidadesButton({ anos }: { anos: number[] }) {
   const [state, formAction, pending] = useActionState(gerarMensalidades, undefined)
 
   return (
-    <form action={formAction} className="flex items-center gap-3">
+    <form action={formAction} className="flex flex-wrap items-center gap-3">
+      <label className="sr-only" htmlFor="gerar-mensalidades-ano">
+        Ano das mensalidades
+      </label>
+      <select
+        id="gerar-mensalidades-ano"
+        name="ano"
+        defaultValue={anos[0]}
+        disabled={pending}
+        className="rounded border border-slate-300 px-3 py-2 text-sm text-slate-700 disabled:opacity-50"
+      >
+        {anos.map((ano) => (
+          <option key={ano} value={ano}>
+            {ano}
+          </option>
+        ))}
+      </select>
       <button
         type="submit"
         disabled={pending}

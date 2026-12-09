@@ -3,6 +3,8 @@ import { AcessoNegado } from '@/components/AcessoNegado'
 import { calcularTotal, MOTIVO_JA_REPASSADO } from '@/lib/domain/grande-loja'
 import { formatarMoedaBR } from '@/lib/format'
 import { buscarTodos } from '@/lib/supabase/buscar-todos'
+import { competenciaAtual } from '@/lib/datas'
+import { competenciaFutura } from '@/lib/domain/competencias'
 import { ItensPendentesForm } from './ItensPendentesForm'
 import { HistoricoRepasses } from './HistoricoRepasses'
 import { JaRepassadosList } from './JaRepassadosList'
@@ -25,7 +27,7 @@ export default async function GrandeLojaPage({
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single()
   const podeEditar = profile?.role === 'ADMINISTRADOR' || profile?.role === 'TESOUREIRO'
 
-  const { data: itensPendentes, error } = await buscarTodos((de, ate) =>
+  const { data: todosPendentes, error } = await buscarTodos((de, ate) =>
     supabase
       .from('repasses_grande_loja_itens')
       .select('id, valor, mensalidades(ano, mes, membro_id, membros(nome))')
@@ -43,6 +45,22 @@ export default async function GrandeLojaPage({
       </div>
     )
   }
+
+  // Competência paga adiantada (ex.: 2027 pago em 2026) só entra no repasse
+  // quando o mês dela chegar (decisão do usuário, 2026-12-09). Até lá fica
+  // listada à parte, sem poder ser enviada.
+  const atual = competenciaAtual()
+  const itensPendentes: NonNullable<typeof todosPendentes> = []
+  const itensAguardando: NonNullable<typeof todosPendentes> = []
+  for (const item of todosPendentes ?? []) {
+    const m = Array.isArray(item.mensalidades) ? item.mensalidades[0] : item.mensalidades
+    if (m && competenciaFutura(m, atual)) {
+      itensAguardando.push(item)
+    } else {
+      itensPendentes.push(item)
+    }
+  }
+  const totalAguardando = calcularTotal(itensAguardando)
 
   const totalPendente = calcularTotal(itensPendentes ?? [])
   const membrosDistintos = new Set(
@@ -126,7 +144,35 @@ export default async function GrandeLojaPage({
           <dt className="text-xs text-slate-500">Enviados (filtro atual)</dt>
           <dd className="text-lg font-semibold text-green-700">{formatarMoedaBR(totalEnviado)}</dd>
         </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <dt className="text-xs text-slate-500">Pagos adiantados (aguardando o mês)</dt>
+          <dd className="text-lg font-semibold text-slate-900">{formatarMoedaBR(totalAguardando)}</dd>
+        </div>
       </dl>
+
+      {itensAguardando.length > 0 && (
+        <section className="rounded-lg border border-slate-200 bg-white p-4">
+          <h2 className="text-sm font-semibold text-slate-900">Pagos adiantados</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Competências futuras já quitadas. O valor da Grande Loja entra na lista de envio quando o mês
+            da competência chegar.
+          </p>
+          <ul className="mt-3 divide-y divide-slate-100 text-sm">
+            {itensAguardando.map((item) => {
+              const m = Array.isArray(item.mensalidades) ? item.mensalidades[0] : item.mensalidades
+              const membro = m && (Array.isArray(m.membros) ? m.membros[0] : m.membros)
+              return (
+                <li key={item.id} className="flex justify-between gap-4 py-2">
+                  <span className="text-slate-700">
+                    {membro?.nome ?? '—'} · {m ? `${String(m.mes).padStart(2, '0')}/${m.ano}` : '—'}
+                  </span>
+                  <span className="text-slate-900">{formatarMoedaBR(Number(item.valor))}</span>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
 
       {podeEditar && (itensPendentes ?? []).length > 0 && (
         <ItensPendentesForm

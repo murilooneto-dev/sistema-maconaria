@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { competenciaDoCadastro, competenciasFaltantes, primeiraCompetenciaDoAno } from './competencias'
+import {
+  anosGeraveis,
+  competenciaDoCadastro,
+  competenciaFutura,
+  competenciasFaltantes,
+  primeiraCompetenciaDoAno,
+} from './competencias'
 
 describe('competenciaDoCadastro', () => {
   it('retorna o próprio mês do cadastro (cadastro 15/08/2026 → primeira competência 08/2026)', () => {
@@ -76,5 +82,31 @@ describe('competenciasFaltantes', () => {
       { ano: 2027, mes: 1 },
       { ano: 2027, mes: 2 },
     ])
+  })
+})
+
+describe('anosGeraveis', () => {
+  it('permite o ano corrente e o seguinte', () => {
+    expect(anosGeraveis({ ano: 2026, mes: 12 })).toEqual([2026, 2027])
+  })
+})
+
+describe('competenciaFutura', () => {
+  const atual = { ano: 2026, mes: 12 }
+
+  it('mês corrente não é futuro', () => {
+    expect(competenciaFutura({ ano: 2026, mes: 12 }, atual)).toBe(false)
+  })
+
+  it('mês anterior não é futuro', () => {
+    expect(competenciaFutura({ ano: 2026, mes: 4 }, atual)).toBe(false)
+  })
+
+  it('janeiro do ano seguinte é futuro', () => {
+    expect(competenciaFutura({ ano: 2027, mes: 1 }, atual)).toBe(true)
+  })
+
+  it('mês posterior no mesmo ano é futuro', () => {
+    expect(competenciaFutura({ ano: 2026, mes: 6 }, { ano: 2026, mes: 5 })).toBe(true)
   })
 })

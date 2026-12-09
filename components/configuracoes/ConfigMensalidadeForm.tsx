@@ -52,8 +52,9 @@ export function ConfigMensalidadeForm({
       >
         <h2 className="text-sm font-semibold text-slate-900">Nova configuração</h2>
         <p className="text-xs text-slate-500">
-          Cadastrar uma nova configuração não altera competências já geradas — vale apenas para as
-          próximas.
+          A nova configuração vale para as próximas competências e também atualiza as pendentes sem
+          nenhum pagamento, do mês atual em diante (inclusive as do ano seguinte já geradas).
+          Competências vencidas ou com pagamento mantêm o valor original.
         </p>
 
         <input type="hidden" name="tipo" value={tipo} />

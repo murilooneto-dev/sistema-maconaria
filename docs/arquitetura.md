@@ -11,7 +11,7 @@ Este documento descreve a estrutura de pastas, o fluxo de autenticação e os m�
 - **Next.js 16** (App Router), **React 19**, **TypeScript** (modo estrito).
 - **Tailwind CSS 4** para estilos.
 - **Supabase** (PostgreSQL + Supabase Auth) como backend.
-- **Vitest** para testes unitários.
+- **Vitest** para testes unitários, e PGlite (Postgres em memória) para testar as funções SQL em `supabase/tests/`.
 - **ESLint** (`eslint-config-next`) para lint.
 - **pdf-lib** para geração de PDF (recibos, Fase 10) — gerado sob demanda a partir dos dados gravados, não fica armazenado em Storage.
 
@@ -157,8 +157,6 @@ Este documento descreve a estrutura de pastas, o fluxo de autenticação e os m�
 │   │   ├── inadimplencia.test.ts # Testes unitários de cálculo de inadimplência — Fases 5–6
 │   │   ├── competencias.ts       # competenciaDoCadastro(), primeiraCompetenciaDoAno(), competenciasFaltantes() — SPEC §10 (mensalidade só do mês do cadastro em diante) — Fase 6
 │   │   ├── competencias.test.ts  # Testes unitários de cálculo de competências — Fase 6
-│   │   ├── pagamentos.ts         # validarAlocacoes(), calcularNovoStatusMensalidade() — SPEC §11–13 — Fase 6
-│   │   ├── pagamentos.test.ts    # Testes unitários de validação de pagamentos — Fase 6
 │   │   ├── financeiro.ts         # validarMovimentacao(), validarTransferencia(), calcularSaldoConta(), calcularFechamento(), podeFecharPeriodo(), podeReabrir() — Fase 7
 │   │   ├── campanhas.ts          # validarCampanha(), validarDoacao(), calcularArrecadado(), calcularPercentual(), deveConcluirAutomaticamente() — Fase 8
 │   │   ├── grande-loja.ts        # calcularTotal(), validarSelecaoRepasse() — Fase 9
@@ -167,8 +165,6 @@ Este documento descreve a estrutura de pastas, o fluxo de autenticação e os m�
 │   │   └── recalcular-situacao.ts # recalcularSituacaoMembro() — centraliza sincronização de situação após pagamento/cancelamento — Fase 6
 │   ├── campanhas/                # Fase 8
 │   │   └── recalcular-status.ts  # recalcularStatusCampanha() — EM_ANDAMENTO → CONCLUIDA automático ao atingir a meta (nunca reabre sozinho)
-│   ├── grande-loja/              # Fase 9
-│   │   └── sincronizar-item.ts   # sincronizarItemGrandeLoja() — cria/cancela item de repasse conforme a mensalidade fica QUITADA/deixa de estar; chamada de dentro de registrarPagamento/cancelarPagamento (Fase 6)
 │   ├── pdf/
 │   │   ├── recibo.ts             # gerarPdfRecibo() — monta o PDF (pdf-lib): cabeçalho logo+nome, tabela de dados, assinatura — Fase 10
 │   │   ├── imagens.ts            # buscarImagemStorage() — baixa logo/assinatura do Storage, identifica PNG/JPEG pelos bytes reais (não pela extensão) — Fase 10
@@ -177,9 +173,8 @@ Este documento descreve a estrutura de pastas, o fluxo de autenticação e os m�
 │   │   ├── constantes.ts         # CATEGORIA_MENSALIDADE_ID, CATEGORIA_CAMPANHA_ID, CATEGORIA_GRANDE_LOJA_ID — UUIDs fixos das categorias de sistema
 │   │   ├── periodo.ts            # periodoEstaFechado() — checagem de fechamento em código de aplicação (usado por pagamentos, movimentações e transferências)
 │   │   ├── fechamento.ts         # obterUltimoFechado(), obterRegistroPeriodo(), cálculo de saldo inicial/totais de um período
-│   │   ├── movimentacao-pagamento.ts # criarMovimentacaoPagamento()/cancelarMovimentacaoPagamento() — vínculo entre pagamento de mensalidade e financeiro
 │   │   ├── movimentacao-doacao.ts    # criarMovimentacaoDoacao()/cancelarMovimentacaoDoacao() — vínculo entre doação e financeiro — Fase 8
-│   │   └── movimentacao-repasse.ts   # criarMovimentacaoRepasse()/cancelarMovimentacaoRepasse() — vínculo entre repasse à Grande Loja (SAIDA) e financeiro — Fase 9
+│   │   (pagamento de mensalidade e repasse à Grande Loja: funções SQL da migration 35, chamadas via rpc)
 │   ├── format.ts                 # formatarDataBR() — formata date do Postgres (YYYY-MM-DD) para DD/MM/YYYY — Fase 9
 │   ├── csv.ts                    # gerarCsv() — CSV genérico (separador `;`, BOM UTF-8) para exportação "Excel" — Fase 11
 │   ├── relatorios/               # Fase 11 — cada arquivo é a ÚNICA fonte de dados usada pela tela e pelos exports PDF/CSV do relatório

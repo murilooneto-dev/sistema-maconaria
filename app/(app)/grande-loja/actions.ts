@@ -4,15 +4,44 @@ import { revalidatePath } from 'next/cache'
 import { requireTesoureiro, AuthorizationError } from '@/lib/auth/require-role'
 import { createSupabaseServiceRoleClient } from '@/lib/supabase/service'
 import { registrarAuditoria } from '@/lib/audit'
-import { calcularTotal, validarSelecaoRepasse, MOTIVO_JA_REPASSADO } from '@/lib/domain/grande-loja'
-import { criarMovimentacaoRepasse, cancelarMovimentacaoRepasse } from '@/lib/financeiro/movimentacao-repasse'
-import { periodoEstaFechado } from '@/lib/financeiro/periodo'
+import { validarSelecaoRepasse, MOTIVO_JA_REPASSADO } from '@/lib/domain/grande-loja'
 import { formatarMoedaBR } from '@/lib/format'
+import { competenciaAtual } from '@/lib/datas'
+import { competenciaFutura } from '@/lib/domain/competencias'
 
 type ActionState = { error: string } | { success: string } | undefined
 
 function mensagemAutorizacao(err: unknown): string {
   return err instanceof AuthorizationError ? err.message : 'Não autorizado.'
+}
+
+const ERRO_ITEM_FUTURO =
+  'Há competência paga adiantada entre os itens selecionados. O valor dela só pode ser repassado quando o mês chegar. Atualize a página e tente novamente.'
+
+/**
+ * Competência paga adiantada só entra no repasse quando o mês dela chegar
+ * (decisão do usuário, 2026-12-09). A tela já separa esses itens; esta
+ * checagem garante a regra no servidor. Em caso de erro na leitura, trata
+ * como bloqueado.
+ */
+async function algumItemFuturo(
+  supabaseAdmin: ReturnType<typeof createSupabaseServiceRoleClient>,
+  itemIds: string[]
+): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('repasses_grande_loja_itens')
+    .select('id, mensalidades(ano, mes)')
+    .in('id', itemIds)
+
+  if (error || !data) {
+    return true
+  }
+
+  const atual = competenciaAtual()
+  return data.some((item) => {
+    const m = Array.isArray(item.mensalidades) ? item.mensalidades[0] : item.mensalidades
+    return !m || competenciaFutura(m, atual)
+  })
 }
 
 export async function marcarComoEnviado(_prevState: ActionState, formData: FormData): Promise<ActionState> {
@@ -39,85 +68,24 @@ export async function marcarComoEnviado(_prevState: ActionState, formData: FormD
 
   const supabaseAdmin = createSupabaseServiceRoleClient()
 
-  // Leitura autoritativa no momento do envio — itemIds do formulário só
-  // servem de filtro; o que realmente compõe o repasse é o que ainda está
-  // PENDENTE e sem repasse_id agora, evitando enviar duas vezes um item já
-  // pego por outra operação concorrente.
-  const { data: itens, error: itensError } = await supabaseAdmin
-    .from('repasses_grande_loja_itens')
-    .select('id, valor')
-    .in('id', itemIds)
-    .eq('status', 'PENDENTE')
-    .is('repasse_id', null)
-
-  if (itensError || !itens) {
-    return { error: `Falha ao carregar itens: ${itensError?.message ?? 'erro desconhecido'}` }
-  }
-
-  if (itens.length !== itemIds.length) {
-    return {
-      error: 'Um ou mais itens selecionados não estão mais disponíveis (podem já ter sido enviados ou cancelados). Atualize a página e tente novamente.',
-    }
-  }
-
-  const valorTotal = calcularTotal(itens)
-
-  const { data: repasse, error: repasseError } = await supabaseAdmin
-    .from('repasses_grande_loja')
-    .insert({
-      data_envio: dataEnvio,
-      usuario_id: usuario.id,
-      valor_total: valorTotal,
-      observacao,
-      conta_id: contaId,
-    })
-    .select('id')
-    .single()
-
-  if (repasseError || !repasse) {
-    return { error: `Falha ao registrar repasse: ${repasseError?.message ?? 'erro desconhecido'}` }
-  }
-
-  const movimentacaoResult = await criarMovimentacaoRepasse(supabaseAdmin, {
-    repasseId: repasse.id,
-    contaId,
-    formaPagamentoId,
-    valor: valorTotal,
-    data: dataEnvio,
-    usuarioId: usuario.id,
+  // Uma única transação no banco (`registrar_repasse_grande_loja`, migration
+  // 35): confere que os itens ainda estão PENDENTES e não são de competência
+  // paga adiantada, cria o repasse, vincula os itens e lança a saída no
+  // financeiro — tudo ou nada, com os itens travados contra envio duplo.
+  const { data, error } = await supabaseAdmin.rpc('registrar_repasse_grande_loja', {
+    p_item_ids: itemIds,
+    p_conta_id: contaId,
+    p_forma_pagamento_id: formaPagamentoId,
+    p_data_envio: dataEnvio,
+    p_observacao: observacao,
+    p_usuario_id: usuario.id,
   })
 
-  if (movimentacaoResult.error) {
-    await supabaseAdmin
-      .from('repasses_grande_loja')
-      .update({
-        status: 'CANCELADO',
-        motivo_cancelamento: 'Cancelado automaticamente: falha ao registrar a movimentação financeira.',
-        cancelado_por: usuario.id,
-        cancelado_em: new Date().toISOString(),
-      })
-      .eq('id', repasse.id)
-    return {
-      error: `Falha ao registrar movimentação financeira: ${movimentacaoResult.error}. O repasse foi cancelado automaticamente.`,
-    }
+  if (error || !data) {
+    return { error: `Repasse não registrado: ${error?.message ?? 'erro desconhecido'}` }
   }
 
-  const { data: atualizados, error: updateError } = await supabaseAdmin
-    .from('repasses_grande_loja_itens')
-    .update({ repasse_id: repasse.id, status: 'ENVIADO' })
-    .in(
-      'id',
-      itens.map((i) => i.id)
-    )
-    .eq('status', 'PENDENTE')
-    .is('repasse_id', null)
-    .select('id')
-
-  if (updateError || !atualizados || atualizados.length !== itens.length) {
-    console.error(
-      `Repasse ${repasse.id}: nem todos os itens foram vinculados corretamente (${atualizados?.length ?? 0}/${itens.length}). Requer conferência manual.`
-    )
-  }
+  const repasse = data as { repasse_id: string; valor_total: number; itens: number }
 
   try {
     await registrarAuditoria({
@@ -125,9 +93,9 @@ export async function marcarComoEnviado(_prevState: ActionState, formData: FormD
       modulo: 'grande-loja',
       acao: 'REPASSE_ENVIADO',
       registroTabela: 'repasses_grande_loja',
-      registroId: repasse.id,
-      dadosNovos: { itens: itens.length, valorTotal, contaId, dataEnvio },
-      descricao: `Repasse de ${itens.length} item(ns) à Grande Loja, valor ${formatarMoedaBR(valorTotal)}`,
+      registroId: repasse.repasse_id,
+      dadosNovos: { itens: repasse.itens, valorTotal: repasse.valor_total, contaId, dataEnvio },
+      descricao: `Repasse de ${repasse.itens} item(ns) à Grande Loja, valor ${formatarMoedaBR(Number(repasse.valor_total))}`,
     })
   } catch (auditError) {
     console.error('Falha ao registrar auditoria (repasse registrado com sucesso):', auditError)
@@ -159,6 +127,10 @@ export async function marcarItensComoJaRepassados(itemIds: string[]): Promise<{ 
   }
 
   const supabaseAdmin = createSupabaseServiceRoleClient()
+
+  if (await algumItemFuturo(supabaseAdmin, itemIds)) {
+    return { error: ERRO_ITEM_FUTURO }
+  }
 
   const { data: atualizados, error } = await supabaseAdmin
     .from('repasses_grande_loja_itens')
@@ -272,54 +244,17 @@ export async function cancelarRepasse(repasseId: string, motivo: string): Promis
 
   const supabaseAdmin = createSupabaseServiceRoleClient()
 
-  const { data: repasse } = await supabaseAdmin
-    .from('repasses_grande_loja')
-    .select('id, data_envio')
-    .eq('id', repasseId)
-    .maybeSingle()
+  // Uma única transação no banco (`cancelar_repasse_grande_loja`, migration
+  // 35): recusa período fechado, cancela o repasse, devolve os itens a
+  // PENDENTE e cancela a saída no financeiro — tudo ou nada.
+  const { error } = await supabaseAdmin.rpc('cancelar_repasse_grande_loja', {
+    p_repasse_id: repasseId,
+    p_motivo: motivo.trim(),
+    p_usuario_id: usuario.id,
+  })
 
-  if (!repasse) {
-    return { error: 'Repasse não encontrado.' }
-  }
-
-  // Precisa ser checado ANTES de cancelar o repasse: o banco bloqueia o
-  // cancelamento da movimentação vinculada em período fechado, e o repasse
-  // ficaria CANCELADO (itens de volta a PENDENTE) com a saída ainda ATIVA
-  // no caixa.
-  if (await periodoEstaFechado(supabaseAdmin, repasse.data_envio)) {
-    return { error: 'Não é possível cancelar: o período deste repasse já está fechado.' }
-  }
-
-  const { data: reivindicado, error: reivindicarError } = await supabaseAdmin
-    .from('repasses_grande_loja')
-    .update({
-      status: 'CANCELADO',
-      motivo_cancelamento: motivo.trim(),
-      cancelado_por: usuario.id,
-      cancelado_em: new Date().toISOString(),
-    })
-    .eq('id', repasseId)
-    .eq('status', 'ENVIADO')
-    .select('id')
-    .maybeSingle()
-
-  if (reivindicarError || !reivindicado) {
-    return { error: 'Este repasse já foi cancelado ou não foi encontrado.' }
-  }
-
-  const { error: itensError } = await supabaseAdmin
-    .from('repasses_grande_loja_itens')
-    .update({ repasse_id: null, status: 'PENDENTE' })
-    .eq('repasse_id', repasseId)
-    .eq('status', 'ENVIADO')
-
-  if (itensError) {
-    console.error(`Falha ao reabrir itens do repasse ${repasseId} cancelado:`, itensError.message)
-  }
-
-  const movimentacaoResult = await cancelarMovimentacaoRepasse(supabaseAdmin, repasseId, motivo.trim(), usuario.id)
-  if (movimentacaoResult.error) {
-    console.error(`Falha ao cancelar a movimentação vinculada ao repasse ${repasseId}:`, movimentacaoResult.error)
+  if (error) {
+    return { error: error.message }
   }
 
   try {
